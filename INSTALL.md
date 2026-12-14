@@ -16,7 +16,7 @@ The app uses the public API key. Do not commit a service-role key, and do not pu
 ## 1. Get the code
 
 ```bash
-git clone https://github.com/mminwell/Security-Service-Catalog-Builder.git
+git clone https://github.com/airiskahq/Security-Service-Catalog-Builder.git
 cd Security-Service-Catalog-Builder
 npm install
 cp .env.example .env.local
