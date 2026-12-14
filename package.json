@@ -32,7 +32,7 @@
     "@types/react-dom": "^19.2.2",
     "@xmldom/xmldom": "^0.9.12",
     "eslint": "^9.39.1",
-    "eslint-config-next": "^16.4.5",
+    "eslint-config-next": "^16.5.1",
     "pdfjs-dist": "^4.10.38",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
