@@ -35,7 +35,7 @@
     "eslint-config-next": "^16.4.5",
     "pdfjs-dist": "^4.10.38",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "^3.2.4"
   }
 }
