@@ -5,6 +5,7 @@ import {
   importWorkbookBlueprints,
   isExcludedTemplateOrigin,
 } from "@/lib/catalog/blueprint-workbook";
+import { AI_SECURITY_BLUEPRINTS, EXPECTED_AI_SECURITY_TEMPLATE_COUNT } from "@/lib/catalog/blueprints-ai";
 import { blueprintById, blueprintIdsInCatalog, blueprintIssues, BLUEPRINT_COUNT_MAX, BLUEPRINT_COUNT_MIN, BLUEPRINTS, BUNDLES } from "@/lib/catalog/blueprints";
 import extendedRows from "../data/templates/extended-blueprints.json";
 import { addPackToCart } from "@/lib/catalog/cart";
@@ -83,9 +84,11 @@ describe("inline catalog filters", () => {
 describe("blueprint catalog", () => {
   it("ships a valid practitioner catalog and sized bundles", () => {
     expect(blueprintIssues(STARTER_LOOKUPS)).toEqual([]);
-    expect(BLUEPRINTS.length).toBe(54 + EXPECTED_EXTENDED_TEMPLATE_COUNT);
+    expect(AI_SECURITY_BLUEPRINTS).toHaveLength(EXPECTED_AI_SECURITY_TEMPLATE_COUNT);
+    expect(BLUEPRINTS.length).toBe(54 + EXPECTED_AI_SECURITY_TEMPLATE_COUNT + EXPECTED_EXTENDED_TEMPLATE_COUNT);
     expect(BLUEPRINTS.length).toBeGreaterThanOrEqual(BLUEPRINT_COUNT_MIN);
     expect(BLUEPRINTS.length).toBeLessThanOrEqual(BLUEPRINT_COUNT_MAX);
+    expect(BLUEPRINTS.filter((blueprint) => blueprint.aisle === "ai")).toHaveLength(32);
     expect(BUNDLES.map((bundle) => bundle.id)).toEqual([
       "size-small",
       "size-medium",
@@ -96,7 +99,7 @@ describe("blueprint catalog", () => {
       "industry-product",
       "industry-physical",
     ]);
-    expect(BUNDLES.map((bundle) => bundle.blueprintIds.length)).toEqual([21, 48, 111, 32, 30, 24, 14, 24]);
+    expect(BUNDLES.map((bundle) => bundle.blueprintIds.length)).toEqual([21, 48, 111, 32, 30, 45, 14, 24]);
     expect(BUNDLES.some((bundle) => bundle.id === "industry-ot")).toBe(false);
     const coreIds = [
       "soc-monitoring",
@@ -168,6 +171,13 @@ describe("blueprint catalog", () => {
     for (const id of ORIGINAL_HEALTH) expect(BUNDLES[3]?.blueprintIds).toContain(id);
     for (const id of ORIGINAL_FINTECH) expect(BUNDLES[4]?.blueprintIds).toContain(id);
     for (const id of ORIGINAL_AI) expect(BUNDLES[5]?.blueprintIds).toContain(id);
+    const aiPack = BUNDLES[5]?.blueprintIds ?? [];
+    expect(new Set(aiPack).size).toBe(aiPack.length);
+    for (const id of AI_CORE_PACK_ADDITIONS) {
+      expect(aiPack).toContain(id);
+      expect(blueprintById(id)?.aisle).toBe("ai");
+    }
+    for (const id of aiPack) expect(blueprintById(id)).toBeTruthy();
 
     const physical = BLUEPRINTS.filter((blueprint) => blueprint.category === "physical_security");
     expect(physical).toHaveLength(65);
@@ -666,6 +676,29 @@ const ORIGINAL_FINTECH = [
   "grc-tprm",
 ];
 const ORIGINAL_AI = ["ai-review", "ai-model", "ai-data", "prv-program", "prv-classification", "prv-dlp", "app-ssdlc", "app-api"];
+const AI_CORE_PACK_ADDITIONS = [
+  "ai-governance-policy",
+  "ai-system-inventory",
+  "ai-regulatory-compliance",
+  "ai-risk-impact-assessment",
+  "ai-training-data-governance",
+  "ai-prompt-dlp-filtering",
+  "ai-vendor-security-assessment",
+  "ai-shadow-discovery",
+  "ai-supply-chain-provenance",
+  "ai-security-architecture",
+  "ai-secure-sdlc-mlops",
+  "ai-gateway-serving-security",
+  "ai-rag-vector-security",
+  "ai-agent-identity-access",
+  "ai-threat-modeling",
+  "ai-red-teaming",
+  "ai-agentic-mcp-security",
+  "ai-safety-eval-assurance",
+  "ai-runtime-guardrails",
+  "ai-security-monitoring",
+  "ai-incident-response",
+];
 
 function blueprintByCategory(id: string): [string, string] {
   const blueprint = blueprintById(id);
