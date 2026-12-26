@@ -267,6 +267,7 @@ export async function importOwnersAction(
     if (!isUuid(tenantId)) throw new Error("That workspace is not valid.");
     const ready = rows.filter((row) => row.status === "ready" && row.firstName && row.lastName);
     if (ready.length === 0) throw new Error("No rows are ready to import.");
+    if (ready.length > 500) throw new Error("Import at most 500 owners at a time.");
     if (ready.some((row) => row.reason)) throw new Error("Flagged rows are not imported.");
     const { supabase } = await createAuthedClient();
     const { data, error } = await supabase.rpc("import_service_owners", {

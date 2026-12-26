@@ -28,7 +28,7 @@ In the Supabase dashboard, create a project and wait until the database is ready
 
 ## 3. Run the migrations
 
-Apply every file in `supabase/migrations` in filename order. The set in this repository runs from `0001_v1_catalog_core.sql` through `0021_physical_security_category.sql`. None of them drop tables or columns that already hold data.
+Apply every file in `supabase/migrations` in filename order. The set in this repository runs from `0001_v1_catalog_core.sql` through `0022_wave2_security_hardening.sql`. None of them drop tables or columns that already hold data.
 
 In **SQL Editor → New query**, paste and run each file in that order.
 

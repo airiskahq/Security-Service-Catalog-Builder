@@ -34,6 +34,7 @@ import {
   saveCatalogColumnsAction,
   saveExportProfilesAction,
   saveProfileAction,
+  updatePasswordAction,
   saveFieldAction,
   saveFieldsAction,
   saveLookupAction,
@@ -452,8 +453,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
           const supabase = browserSupabase(supabaseRef);
           const { data } = await supabase.auth.getUser();
           if (!data.user) throw new Error("Open the reset link from your email, then choose a new password.");
-          const { error: updateError } = await supabase.auth.updateUser({ password });
-          if (updateError) throw new Error(friendlyAuthError(updateError.message));
+          await unwrap(updatePasswordAction(password));
         }),
       signOut: () =>
         guard(async () => {

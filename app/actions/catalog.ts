@@ -1,8 +1,9 @@
 "use server";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { normalizeEmail, validateEmail } from "@/lib/auth/credentials";
+import { normalizeEmail, validateEmail, validatePassword } from "@/lib/auth/credentials";
 import { readableInviteError } from "@/lib/auth/invites";
+import { friendlyAuthError } from "@/lib/auth/messages";
 import { normalizeAccountProfile, type AccountProfile, type AccountProfileInput } from "@/lib/auth/profile";
 import { isUuid } from "@/lib/auth/ids";
 import { allows, membershipRole } from "@/lib/auth/permissions";
@@ -500,6 +501,19 @@ export async function saveProfileAction(input: AccountProfileInput): Promise<Act
     const profile = normalizeAccountProfile(input);
     await persistUserProfile(supabase, user.id, profile);
     return ok(profile);
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updatePasswordAction(password: string): Promise<ActionResult<null>> {
+  try {
+    const passwordError = validatePassword(password);
+    if (passwordError) throw new Error(passwordError);
+    const { supabase } = await createAuthedClient();
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw new Error(friendlyAuthError(error.message));
+    return ok(null);
   } catch (error) {
     return fail(error);
   }

@@ -1,4 +1,5 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { accountIsDeactivated, DEACTIVATED_MESSAGE } from "@/lib/auth/account-status";
 import { isUuid } from "@/lib/auth/ids";
 import { allows, membershipRole, type AccessLevel, type Membership } from "@/lib/auth/permissions";
 import type { Role } from "@/lib/catalog/types";
@@ -9,6 +10,7 @@ export async function createAuthedClient(): Promise<{ supabase: SupabaseClient; 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) throw new Error("Sign in required.");
+  if (await accountIsDeactivated(supabase)) throw new Error(DEACTIVATED_MESSAGE);
   return { supabase, user: data.user };
 }
 
