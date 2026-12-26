@@ -6,6 +6,7 @@ import { authCallbackBootstrapHtml, callbackRoutePlan, readCallbackField } from 
 import { authCallbackDestination } from "@/lib/auth/magic-link";
 import { profileIsIncomplete } from "@/lib/auth/profile";
 import { safeNextPath } from "@/lib/auth/redirect";
+import { publicSiteOrigin } from "@/lib/auth/site-origin";
 import { loadSessionProfile } from "@/lib/data/remote";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const next = safeNextPath(url.searchParams.get("next"));
   if (!isSupabaseConfigured()) {
-    return NextResponse.redirect(new URL("/", url.origin));
+    return NextResponse.redirect(new URL("/", callbackOrigin(request, url.origin)));
   }
 
   const plan = callbackRoutePlan(url.searchParams);
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
 
   if (verified) {
     const path = await settleVerifiedSession(supabase, next, type);
-    return NextResponse.redirect(new URL(path, url.origin));
+    return NextResponse.redirect(new URL(path, callbackOrigin(request, url.origin)));
   }
 
   // No server-visible credential, or the code exchange failed. Invite links put
@@ -93,6 +94,16 @@ export async function POST(request: NextRequest) {
   }
   const path = await settleVerifiedSession(supabase, next, linkType);
   return NextResponse.json({ path });
+}
+
+function callbackOrigin(request: NextRequest, fallbackOrigin: string): string {
+  try {
+    return publicSiteOrigin(request);
+  } catch {
+    return fallbackOrigin.startsWith("http://localhost") || fallbackOrigin.startsWith("http://127.0.0.1")
+      ? fallbackOrigin
+      : "http://localhost:3000";
+  }
 }
 
 async function settleVerifiedSession(

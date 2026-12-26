@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { headers } from "next/headers";
 import { inviteNoticeText } from "@/lib/auth/invites";
+import { publicSiteOrigin } from "@/lib/auth/site-origin";
 import { roleLabel } from "@/lib/catalog/access";
 import type { Role } from "@/lib/catalog/types";
 import { supabaseConfig } from "@/lib/supabase/env";
@@ -73,7 +74,5 @@ export function inviteEmailNextPath(kind: "invited" | "member", token: string | 
 
 async function requestOrigin(): Promise<string> {
   const headerStore = await headers();
-  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host") ?? "localhost";
-  const proto = headerStore.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  return `${proto}://${host}`;
+  return publicSiteOrigin({ headers: headerStore });
 }

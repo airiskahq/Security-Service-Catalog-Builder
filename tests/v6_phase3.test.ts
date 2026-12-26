@@ -72,6 +72,7 @@ describe("magic link request and callback", () => {
     expect(deactivatedFromStatus({ errorMessage: null, deactivatedAt: "2026-11-01T00:00:00.000Z" })).toBe(true);
     expect(deactivatedFromStatus({ errorMessage: null, deactivatedAt: null })).toBe(false);
     expect(deactivatedFromStatus({ errorMessage: "account_status does not exist", deactivatedAt: null })).toBe(false);
+    expect(deactivatedFromStatus({ errorMessage: "permission denied", deactivatedAt: null })).toBe(true);
     const route = readFileSync("app/auth/callback/route.ts", "utf8");
     expect(route).toContain("authCallbackDestination");
     expect(route).toContain("accountIsDeactivated");

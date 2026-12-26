@@ -51,6 +51,8 @@ import {
 } from "@/lib/data/remote";
 import { assertCanMutateService, assertLevel, createAuthedClient, loadOwnMemberships, runMutation } from "@/lib/server/guard";
 import { fail, ok, type ActionResult } from "@/lib/server/result";
+import { assertStoredTenant } from "@/lib/server/tenant-guard";
+import { assertExportLogAllowed } from "@/lib/security/export-rate-limit";
 
 const MAX_PAYLOAD = 500_000;
 
@@ -169,13 +171,18 @@ export async function saveServiceAction(service: ServiceRecord): Promise<ActionR
   try {
     const { supabase, user } = await createAuthedClient();
     if (cleaned.id) {
-      const existing = await supabase.from("services").select("id").eq("id", cleaned.id).maybeSingle();
+      const existing = await supabase.from("services").select("id, tenant_id, archived_at").eq("id", cleaned.id).maybeSingle();
       if (existing.error && !/schema cache|does not exist/i.test(existing.error.message)) {
         throw new Error(existing.error.message);
       }
       if (existing.data) {
-        await assertCanMutateService(supabase, user.id, cleaned.tenant_id, cleaned.id);
-        await persistService(supabase, cleaned);
+        const storedTenant = typeof existing.data.tenant_id === "string" ? existing.data.tenant_id : "";
+        if (!storedTenant || storedTenant !== cleaned.tenant_id) {
+          throw new Error("That service belongs to another workspace.");
+        }
+        await assertCanMutateService(supabase, user.id, storedTenant, cleaned.id);
+        const archivedAt = typeof existing.data.archived_at === "string" ? existing.data.archived_at : null;
+        await persistService(supabase, { ...cleaned, tenant_id: storedTenant, archived_at: archivedAt });
         return ok(null);
       }
     }
@@ -220,7 +227,8 @@ export async function saveArtifactAction(artifact: Artifact): Promise<ActionResu
     return fail(error);
   }
   return runMutation(cleaned.tenant_id, "write", async (supabase) => {
-    await persistArtifact(supabase, cleaned);
+    const stored = await assertStoredTenant(supabase, "artifacts", cleaned.id, cleaned.tenant_id);
+    await persistArtifact(supabase, stored ? { ...cleaned, tenant_id: stored } : cleaned);
     return null;
   });
 }
@@ -248,7 +256,30 @@ export async function saveArtifactLinkAction(link: ArtifactLink): Promise<Action
   }
   try {
     const { supabase, user } = await createAuthedClient();
+    const existing = await supabase
+      .from("artifact_service_links")
+      .select("tenant_id, artifact_id, service_id")
+      .eq("id", link.id)
+      .maybeSingle();
+    if (existing.error) throw new Error(existing.error.message);
+    if (existing.data) {
+      const storedTenant = typeof existing.data.tenant_id === "string" ? existing.data.tenant_id : "";
+      const storedArtifact = typeof existing.data.artifact_id === "string" ? existing.data.artifact_id : "";
+      const storedService = typeof existing.data.service_id === "string" ? existing.data.service_id : "";
+      if (!storedTenant || storedTenant !== link.tenant_id) {
+        throw new Error("That link belongs to another workspace.");
+      }
+      await assertCanMutateService(supabase, user.id, storedTenant, storedService || link.service_id);
+      await persistArtifactLink(supabase, {
+        ...link,
+        tenant_id: storedTenant,
+        artifact_id: storedArtifact || link.artifact_id,
+        service_id: storedService || link.service_id,
+      });
+      return ok(null);
+    }
     await assertCanMutateService(supabase, user.id, link.tenant_id, link.service_id);
+    await assertStoredTenant(supabase, "artifacts", link.artifact_id, link.tenant_id);
     await persistArtifactLink(supabase, link);
     return ok(null);
   } catch (error) {
@@ -285,7 +316,10 @@ export async function importServicesAction(tenantId: string, services: ServiceRe
     return fail(error);
   }
   return runMutation(tenantId, "write", async (supabase) => {
-    for (const service of cleaned) await persistService(supabase, service);
+    for (const service of cleaned) {
+      const stored = await assertStoredTenant(supabase, "services", service.id, tenantId);
+      await persistService(supabase, stored ? { ...service, tenant_id: stored } : service);
+    }
     return null;
   });
 }
@@ -303,7 +337,10 @@ export async function importArtifactsAction(tenantId: string, artifacts: Artifac
     return fail(error);
   }
   return runMutation(tenantId, "write", async (supabase) => {
-    for (const artifact of cleaned) await persistArtifact(supabase, artifact);
+    for (const artifact of cleaned) {
+      const stored = await assertStoredTenant(supabase, "artifacts", artifact.id, tenantId);
+      await persistArtifact(supabase, stored ? { ...artifact, tenant_id: stored } : artifact);
+    }
     return null;
   });
 }
@@ -337,6 +374,7 @@ export async function saveFieldAction(field: FieldDefinition): Promise<ActionRes
 
 export async function saveFieldsAction(fields: FieldDefinition[]): Promise<ActionResult<null>> {
   if (fields.length === 0) return ok(null);
+  if (fields.length > 200) return fail(new Error("Save at most 200 fields at a time."));
   const tenantId = fields[0]?.tenant_id;
   if (!tenantId || fields.some((field) => field.tenant_id !== tenantId)) {
     return fail(new Error("Those fields belong to another workspace."));
@@ -418,6 +456,7 @@ export async function checkoutBlueprintsAction(tenantId: string, rows: ServiceRe
     return fail(error);
   }
   return runMutation(tenantId, "write", async (supabase) => {
+    for (const row of cleaned) await assertStoredTenant(supabase, "services", row.id, tenantId);
     await checkoutBlueprintRows(supabase, tenantId, cleaned);
     return null;
   });
@@ -463,7 +502,10 @@ export async function saveExportProfilesAction(profiles: ExportProfile[]): Promi
     return fail(new Error("That profile belongs to another workspace."));
   }
   return runMutation(tenantId, "admin", async (supabase) => {
-    for (const profile of profiles) await persistExportProfile(supabase, profile);
+    for (const profile of profiles) {
+      const stored = await assertStoredTenant(supabase, "export_profiles", profile.id, tenantId);
+      await persistExportProfile(supabase, stored ? { ...profile, tenant_id: stored } : profile);
+    }
     return null;
   });
 }
@@ -520,7 +562,8 @@ export async function updatePasswordAction(password: string): Promise<ActionResu
 }
 
 export async function recordExportAction(tenantId: string, meta: ExportLogMeta): Promise<ActionResult<null>> {
-  return runMutation(tenantId, "read", async (supabase) => {
+  return runMutation(tenantId, "read", async (supabase, user) => {
+    await assertExportLogAllowed(supabase, user.id, tenantId);
     await logCatalogExport(supabase, tenantId, meta);
     return null;
   });

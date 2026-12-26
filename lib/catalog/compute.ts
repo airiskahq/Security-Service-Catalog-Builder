@@ -48,7 +48,8 @@ export function nextReviewDate(
   cadence: string | null | undefined,
 ): string | null {
   if (!lastReviewed || !cadence) return null;
+  if (!Object.hasOwn(CADENCE_MONTHS, cadence)) return null;
   const months = CADENCE_MONTHS[cadence];
-  if (months == null) return null;
+  if (typeof months !== "number" || !Number.isFinite(months)) return null;
   return addMonths(lastReviewed.slice(0, 10), months);
 }

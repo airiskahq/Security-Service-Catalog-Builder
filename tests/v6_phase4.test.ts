@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { authCallbackBootstrapHtml } from "@/lib/auth/callback-link";
 import { readableInviteError } from "@/lib/auth/invites";
 import { friendlyAuthError } from "@/lib/auth/messages";
@@ -84,6 +84,13 @@ describe("nonce content security policy", () => {
 });
 
 describe("auth attempt limits", () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_SITE_URL = "http://catalog.example";
+  });
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+  });
+
   it("returns 429 before calling Auth when the email or IP bucket is full", async () => {
     const gate = fakeClient();
     const response = await runAuthAttempt(request({ email: "ada@example.com", password: "correct-horse" }), "sign_in", gate.client);

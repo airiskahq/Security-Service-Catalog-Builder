@@ -23,9 +23,11 @@ export function proxySkipsSupabase(pathname: string): boolean {
 /** Same-origin relative path only. Rejects protocol-relative and backslash tricks. */
 export function safeNextPath(value: string | null | undefined, fallback = "/catalog"): string {
   if (!value) return fallback;
-  const next = value.trim();
+  const stripped = value.replace(/[\t\r\n]/g, "");
+  const next = stripped.trim();
   if (next.length === 0 || next.length > 200) return fallback;
   if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return fallback;
   if (next.includes("\\") || next.includes("://") || next.includes("\0")) return fallback;
+  if (/[\t\r\n]/.test(next)) return fallback;
   return next;
 }

@@ -265,6 +265,7 @@ export async function importOwnersAction(
 ): Promise<ActionResult<{ created: number }>> {
   try {
     if (!isUuid(tenantId)) throw new Error("That workspace is not valid.");
+    if (rows.length > 500) throw new Error("Import at most 500 owners at a time.");
     const ready = rows.filter((row) => row.status === "ready" && row.firstName && row.lastName);
     if (ready.length === 0) throw new Error("No rows are ready to import.");
     if (ready.length > 500) throw new Error("Import at most 500 owners at a time.");

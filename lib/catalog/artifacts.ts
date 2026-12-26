@@ -1,5 +1,6 @@
 import { nextReviewDate } from "@/lib/catalog/compute";
 import { parseCsv } from "@/lib/catalog/lookup-csv";
+import { csvEscape } from "@/lib/catalog/spreadsheet-text";
 import { optionLabel } from "@/lib/catalog/lookups";
 import type { Artifact, ArtifactLink, FieldDefinition, LookupOption, ServiceRecord, Visibility } from "@/lib/catalog/types";
 
@@ -267,18 +268,12 @@ export function artifactExportMatrix(args: Parameters<typeof artifactExportRows>
 export function artifactCsvSection(args: Parameters<typeof artifactExportRows>[0] & { marking: string | null }): string {
   const { header, body } = artifactExportMatrix(args);
   const lines = [
-    csvEscapeCell("SUPPORTING ARTIFACTS"),
-    ...(args.marking?.trim() ? [csvEscapeCell(args.marking.trim())] : []),
-    header.map((cell) => csvEscapeCell(cell)).join(","),
-    ...(body.length > 0 ? body.map((row) => row.map((cell) => csvEscapeCell(cell)).join(",")) : [csvEscapeCell("No artifacts in this export.")]),
+    csvEscape("SUPPORTING ARTIFACTS"),
+    ...(args.marking?.trim() ? [csvEscape(args.marking.trim())] : []),
+    header.map((cell) => csvEscape(cell)).join(","),
+    ...(body.length > 0 ? body.map((row) => row.map((cell) => csvEscape(cell)).join(",")) : [csvEscape("No artifacts in this export.")]),
   ];
   return lines.join("\r\n");
-}
-
-function csvEscapeCell(value: string): string {
-  const text = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
 }
 
 export function artifactFilterFields(): FieldDefinition[] {
@@ -460,7 +455,7 @@ export function artifactTemplateCsv(): string {
     "Who may request production access.",
     "Internal",
   ];
-  return `\uFEFF${[header, example].map((row) => row.map(csvEscapeCell).join(",")).join("\r\n")}`;
+  return `\uFEFF${[header, example].map((row) => row.map(csvEscape).join(",")).join("\r\n")}`;
 }
 
 export function suggestArtifactColumnMap(headers: string[]): ArtifactColumnMap {

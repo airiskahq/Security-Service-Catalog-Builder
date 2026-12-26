@@ -35,6 +35,9 @@ describe("auth credentials and redirects", () => {
     expect(safeNextPath("https://evil.example")).toBe("/catalog");
     expect(safeNextPath("//evil.example")).toBe("/catalog");
     expect(safeNextPath("/\\evil")).toBe("/catalog");
+    expect(safeNextPath("/\t/evil.example")).toBe("/catalog");
+    expect(safeNextPath("/\r/evil.example")).toBe("/catalog");
+    expect(safeNextPath("/\n/evil.example")).toBe("/catalog");
     expect(safeNextPath(null, "/login")).toBe("/login");
     expect(isPublicPath("/login")).toBe(true);
     expect(isPublicPath("/auth/callback")).toBe(true);
