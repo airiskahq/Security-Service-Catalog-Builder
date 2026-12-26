@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { normalizeEmail, validateEmail, validatePassword } from "@/lib/auth/credentials";
 import { interpretMagicLinkError, magicLinkRedirectTo, MAGIC_LINK_NOTICE } from "@/lib/auth/magic-link";
-import { friendlyAuthError } from "@/lib/auth/messages";
+import { friendlyAuthError, signInAuthError } from "@/lib/auth/messages";
 import { normalizeSignupProfile, signupUserMetadata } from "@/lib/auth/profile";
+import { originFromRequestHeaders, publicSiteOrigin } from "@/lib/auth/site-origin";
 import { RATE_LIMIT_MESSAGE } from "@/lib/security/copy";
 import { clientAddress, enforceRateLimits, isRateLimitedMessage, type RateLimitCaller } from "@/lib/security/rate-limit";
 import { supabaseConfig } from "@/lib/supabase/env";
@@ -47,6 +48,7 @@ export async function runAuthAttempt(
 ): Promise<Response> {
   if (!sameOrigin(request)) return json({ error: "That request was refused." }, 403);
   const body = await readBody(request);
+  if (body === "too_large") return json({ error: "That request is too large." }, 413);
   if (!body) return json({ error: "That request could not be read." }, 400);
 
   const email = typeof body.email === "string" ? body.email : "";
@@ -87,7 +89,12 @@ export async function runAuthAttempt(
     return json({ error: "That request could not be checked. Try again in a moment." }, 503);
   }
 
-  const origin = requestOrigin(request);
+  let origin: string;
+  try {
+    origin = publicSiteOrigin(request);
+  } catch {
+    return json({ error: "That request could not be checked. Try again in a moment." }, 503);
+  }
   if (kind === "magic_link") {
     const { error } = await supabase.auth.signInWithOtp({
       email: normalized,
@@ -142,7 +149,7 @@ export async function runAuthAttempt(
   });
   if (error) {
     if (/rate limit|too many/i.test(error.message)) return json({ error: RATE_LIMIT_MESSAGE }, 429);
-    return json({ error: friendlyAuthError(error.message) }, 401);
+    return json({ error: signInAuthError(error.message) }, 401);
   }
   if (!data.session) return json({ error: "That email and password do not match." }, 401);
   return json(
@@ -158,7 +165,7 @@ export async function runAuthAttempt(
 export function sameOrigin(request: Request): boolean {
   let expected: string;
   try {
-    expected = new URL(requestOrigin(request)).origin;
+    expected = new URL(publicSiteOrigin(request)).origin;
   } catch {
     return false;
   }
@@ -180,10 +187,7 @@ export function sameOrigin(request: Request): boolean {
 }
 
 export function requestOrigin(request: { headers: { get(name: string): string | null } }): string {
-  const host = firstHeader(request.headers.get("x-forwarded-host")) ?? firstHeader(request.headers.get("host")) ?? "localhost";
-  const forwarded = firstHeader(request.headers.get("x-forwarded-proto"));
-  const proto = forwarded ?? (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
-  return `${proto}://${host}`;
+  return originFromRequestHeaders(request.headers);
 }
 
 function createEphemeralClient(): AuthAttemptClient | null {
@@ -194,14 +198,52 @@ function createEphemeralClient(): AuthAttemptClient | null {
   });
 }
 
-async function readBody(request: Request): Promise<AttemptBody | null> {
+const MAX_AUTH_BODY_BYTES = 8_192;
+
+async function readBody(request: Request): Promise<AttemptBody | null | "too_large"> {
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader) {
+    const length = Number(lengthHeader);
+    if (!Number.isFinite(length) || length < 0 || length > MAX_AUTH_BODY_BYTES) return "too_large";
+  }
   try {
-    const body = await request.json();
+    const text = await readCappedText(request, MAX_AUTH_BODY_BYTES);
+    if (text === "too_large") return "too_large";
+    if (text == null) return null;
+    const body = JSON.parse(text) as unknown;
     if (!body || typeof body !== "object") return null;
     return body as AttemptBody;
   } catch {
     return null;
   }
+}
+
+async function readCappedText(request: Request, maxBytes: number): Promise<string | null | "too_large"> {
+  const reader = request.body?.getReader();
+  if (!reader) {
+    const text = await request.text();
+    if (new TextEncoder().encode(text).length > maxBytes) return "too_large";
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return "too_large";
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function json(body: { error?: string; notice?: string | null; accessToken?: string; refreshToken?: string }, status: number): Response {
@@ -211,7 +253,3 @@ function json(body: { error?: string; notice?: string | null; accessToken?: stri
   });
 }
 
-function firstHeader(value: string | null): string | null {
-  const first = value?.split(",")[0]?.trim() ?? "";
-  return first.length > 0 ? first : null;
-}

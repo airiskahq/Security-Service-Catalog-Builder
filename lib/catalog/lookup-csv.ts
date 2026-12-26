@@ -1,4 +1,5 @@
 import { displayServiceOwner, ownerDisplayName, splitPersonName } from "@/lib/catalog/owner-names";
+import { restoreSpreadsheetText } from "@/lib/catalog/spreadsheet-text";
 
 export const SERVICE_OWNER_LOOKUP_KEY = "service_owner";
 
@@ -63,12 +64,12 @@ export function parseCsv(input: string): string[][] {
       continue;
     }
     if (char === ",") {
-      row.push(cell);
+      row.push(restoreSpreadsheetText(cell));
       cell = "";
       continue;
     }
     if (char === "\n") {
-      row.push(cell);
+      row.push(restoreSpreadsheetText(cell));
       rows.push(row);
       row = [];
       cell = "";
@@ -77,7 +78,7 @@ export function parseCsv(input: string): string[][] {
     cell += char ?? "";
   }
   if (cell.length > 0 || row.length > 0) {
-    row.push(cell);
+    row.push(restoreSpreadsheetText(cell));
     rows.push(row);
   }
   return rows.filter((item) => item.some((value) => value.trim().length > 0) || item.length > 1);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { postAuthAttempt } from "@/lib/auth/browser-attempt";
 import { runAuthAttempt, sameOrigin, type AuthAttemptClient } from "@/lib/auth/attempt-gate";
 import { BLUEPRINT_VIEW_KEY, readBlueprintView, writeBlueprintView } from "@/lib/catalog/blueprint-view";
@@ -86,6 +86,13 @@ describe("password sign-in without a session", () => {
 });
 
 describe("auth post origin", () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_SITE_URL = "http://catalog.example";
+  });
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+  });
+
   it("accepts a same-origin Origin or Referer and rejects a cross-origin post", async () => {
     expect(sameOrigin(authRequest({ origin: "http://catalog.example" }))).toBe(true);
     expect(sameOrigin(authRequest({ referer: "http://catalog.example/login" }))).toBe(true);

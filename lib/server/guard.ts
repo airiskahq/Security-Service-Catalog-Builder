@@ -46,10 +46,13 @@ export async function assertCanMutateService(
   if (!isUuid(tenantId) || !isUuid(serviceId)) throw new Error("That service is not valid.");
   const rows = await loadOwnMemberships(supabase, userId);
   const role = membershipRole(rows, userId, tenantId);
+  const service = await supabase.from("services").select("tenant_id, owner_id").eq("id", serviceId).maybeSingle();
+  if (service.error) throw new Error(service.error.message);
+  const storedTenant = service.data && typeof service.data.tenant_id === "string" ? service.data.tenant_id : "";
+  if (!storedTenant) throw new Error("That service is not in a workspace you can access.");
+  if (storedTenant !== tenantId) throw new Error("That service belongs to another workspace.");
   if (allows(role, "write")) return;
   if (role !== "service_manager") throw new Error("You do not have permission for that workspace.");
-  const service = await supabase.from("services").select("owner_id").eq("id", serviceId).maybeSingle();
-  if (service.error) throw new Error(service.error.message);
   const ownerId = service.data && typeof service.data.owner_id === "string" ? service.data.owner_id : null;
   if (!ownerId) throw new Error("You can edit only services you own.");
   const owner = await supabase
