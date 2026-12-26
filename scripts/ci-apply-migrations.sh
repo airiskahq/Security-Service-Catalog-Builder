@@ -53,6 +53,9 @@ for file in "$ROOT"/supabase/migrations/*.sql; do
   psql -v ON_ERROR_STOP=1 -f "$file"
 done
 
+echo "Re-applying 0022_wave2_security_hardening.sql"
+psql -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/0022_wave2_security_hardening.sql"
+
 psql -v ON_ERROR_STOP=1 <<'SQL'
 do $$
 declare
@@ -551,6 +554,10 @@ declare
     'can_manage_site',
     'can_edit_service',
     'service_owner_unchanged',
+    'account_is_active',
+    'save_tenant_logo',
+    'save_tenant_code_mode',
+    'save_catalog_columns',
     'upsert_service_owner',
     'archive_service_owner',
     'reactivate_service_owner',
@@ -843,6 +850,220 @@ begin
       end if;
   end;
   execute 'reset role';
+end $$;
+
+-- Wave 2: tenant pinning, invite replay, deactivation, and audited settings RPCs.
+do $$
+declare
+  v_admin uuid := '11111111-1111-4111-8111-111111111111';
+  v_ops uuid := '66666666-6666-4666-8666-666666666666';
+  v_viewer uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_invitee uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  v_gone uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_tenant uuid;
+  v_other uuid;
+  v_service uuid;
+  v_invite jsonb;
+  v_token text;
+  v_member uuid;
+begin
+  select id into v_tenant from public.tenants where slug = 'starter-workspace';
+
+  insert into auth.users (id, email) values (v_viewer, 'wave2-viewer@example.com');
+  insert into public.tenant_members (tenant_id, user_id, role)
+  values (v_tenant, v_viewer, 'viewer');
+
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  perform public.save_tenant_logo(v_tenant, 'https://example.com/logo.png');
+  perform public.save_tenant_code_mode(v_tenant, 'category_prefix');
+  perform public.save_catalog_columns(v_tenant, '["service_code","name"]'::jsonb);
+  begin
+    update public.tenants set owner_user_id = v_ops where id = v_tenant;
+    raise exception 'authenticated updated tenants directly';
+  exception
+    when insufficient_privilege then
+      null;
+    when others then
+      if sqlerrm like '%authenticated updated tenants directly%' then
+        raise;
+      end if;
+      if sqlerrm not like '%permission denied%' and sqlerrm not like '%row-level security%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  if not exists (
+    select 1 from public.audit_log
+    where tenant_id = v_tenant
+      and table_name = 'tenants'
+      and after_data->>'logo_url' = 'https://example.com/logo.png'
+  ) then
+    raise exception 'logo change was not audited';
+  end if;
+
+  perform set_config('request.jwt.claim.sub', '', true);
+  insert into public.services (tenant_id, service_code, name, summary, created_by)
+  values (v_tenant, 'SVC-WAVE2', 'Pinned service', 'A summary', v_viewer)
+  returning id into v_service;
+
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  v_other := public.provision_tenant('Wave Two', 'wave-two');
+  begin
+    update public.services set tenant_id = v_other where id = v_service;
+    raise exception 'service tenant_id was moved';
+  exception
+    when others then
+      if sqlerrm like '%service tenant_id was moved%' then
+        raise;
+      end if;
+      if sqlerrm not like '%Rows stay in their workspace%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  if exists (select 1 from public.services where id = v_service and tenant_id = v_other) then
+    raise exception 'service tenant_id was moved';
+  end if;
+  if (select created_by from public.services where id = v_service) is distinct from v_viewer then
+    raise exception 'service created_by was rewritten without a session';
+  end if;
+
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  update public.services set created_by = v_ops, summary = 'Creator frozen' where id = v_service;
+  execute 'reset role';
+  if (select created_by from public.services where id = v_service) is distinct from v_viewer then
+    raise exception 'service created_by was changed on update';
+  end if;
+
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  v_invite := public.add_tenant_member(v_tenant, 'wave2-invitee@example.com', 'viewer');
+  execute 'reset role';
+  v_token := v_invite->>'token';
+
+  insert into auth.users (id, email) values (v_invitee, 'wave2-invitee@example.com');
+  perform set_config('request.jwt.claim.sub', v_invitee::text, true);
+  execute 'set role authenticated';
+  perform public.accept_invitation(v_token);
+  begin
+    perform public.accept_invitation(v_token);
+    raise exception 'accepted invite token was replayed';
+  exception
+    when others then
+      if sqlerrm like '%accepted invite token was replayed%' then
+        raise;
+      end if;
+      if sqlerrm not like '%already accepted%' and sqlerrm not like '%different email%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  if not exists (
+    select 1 from public.audit_log
+    where tenant_id = v_tenant
+      and table_name = 'tenant_members'
+      and after_data->>'email' = 'wave2-invitee@example.com'
+      and after_data->>'accepted_invite' = 'true'
+  ) then
+    raise exception 'invite acceptance was not audited';
+  end if;
+
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  v_invite := public.add_tenant_member(v_tenant, 'wave2-cancel@example.com', 'viewer');
+  perform public.cancel_workspace_invitation((v_invite->>'id')::uuid);
+  begin
+    perform public.resend_workspace_invitation((v_invite->>'id')::uuid);
+    raise exception 'cancelled invite was resent';
+  exception
+    when others then
+      if sqlerrm like '%cancelled invite was resent%' then
+        raise;
+      end if;
+      if sqlerrm not like '%no longer pending%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  perform set_config('request.jwt.claim.sub', v_admin::text, true);
+  execute 'set role authenticated';
+  begin
+    perform public.remove_tenant_member(v_tenant, v_ops);
+    raise exception 'workspace admin removed a platform owner';
+  exception
+    when others then
+      if sqlerrm like '%workspace admin removed a platform owner%' then
+        raise;
+      end if;
+      if sqlerrm not like '%platform owner%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  perform set_config('request.jwt.claim.sub', v_viewer::text, true);
+  execute 'set role authenticated';
+  if exists (
+    select 1 from public.audit_log
+    where tenant_id = v_tenant
+      and table_name = 'workspace_invitations'
+  ) then
+    raise exception 'viewer read invitation audit rows';
+  end if;
+  execute 'reset role';
+
+  insert into auth.users (id, email) values (v_gone, 'wave2-gone@example.com');
+  insert into public.user_profiles (user_id, first_name, last_name, company)
+  values (v_gone, 'Gone', 'User', 'Northwind Traders');
+  insert into public.tenant_members (tenant_id, user_id, role)
+  values (v_tenant, v_gone, 'viewer');
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  perform public.set_account_active(v_gone, false);
+  execute 'reset role';
+
+  perform set_config('request.jwt.claim.sub', v_gone::text, true);
+  execute 'set role authenticated';
+  begin
+    update public.user_profiles set company = 'Hijacked' where user_id = v_gone;
+    if found then
+      raise exception 'deactivated user updated a profile';
+    end if;
+  exception
+    when others then
+      if sqlerrm like '%deactivated user updated a profile%' then
+        raise;
+      end if;
+  end;
+  begin
+    perform public.provision_tenant('Nope', 'nope-workspace');
+    raise exception 'deactivated user provisioned a workspace';
+  exception
+    when others then
+      if sqlerrm like '%deactivated user provisioned%' then
+        raise;
+      end if;
+      if sqlerrm not like '%deactivated%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  if exists (select 1 from public.user_profiles where user_id = v_gone and company = 'Hijacked') then
+    raise exception 'deactivated user updated a profile';
+  end if;
+
+  select id into v_member from public.tenant_members where tenant_id = v_tenant and user_id = v_ops;
+  if v_member is null then
+    raise exception 'platform owner membership disappeared';
+  end if;
 end $$;
 SQL
 

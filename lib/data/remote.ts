@@ -385,7 +385,7 @@ export async function persistTenantMode(
   tenantId: string,
   mode: ServiceCodeMode,
 ): Promise<void> {
-  const { error } = await supabase.from("tenants").update({ service_code_mode: mode }).eq("id", tenantId);
+  const { error } = await supabase.rpc("save_tenant_code_mode", { p_tenant: tenantId, p_mode: mode });
   if (error) throw new Error(error.message);
 }
 
@@ -394,7 +394,7 @@ export async function persistTenantLogo(
   tenantId: string,
   logoUrl: string | null,
 ): Promise<void> {
-  const { error } = await supabase.from("tenants").update({ logo_url: logoUrl }).eq("id", tenantId);
+  const { error } = await supabase.rpc("save_tenant_logo", { p_tenant: tenantId, p_logo_url: logoUrl });
   if (error) throw new Error(error.message);
 }
 
@@ -412,7 +412,7 @@ export async function persistCatalogColumns(
   tenantId: string,
   keys: string[],
 ): Promise<void> {
-  const { error } = await supabase.from("tenants").update({ catalog_columns: { keys } }).eq("id", tenantId);
+  const { error } = await supabase.rpc("save_catalog_columns", { p_tenant: tenantId, p_keys: keys });
   if (error) throw new Error(error.message);
 }
 
