@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { passwordRecoveryReadyAction } from "@/app/actions/catalog";
 import { useCatalog } from "@/components/catalog-provider";
 import { PasswordField } from "@/components/password-field";
 import { Loading } from "@/components/widgets";
@@ -12,8 +13,24 @@ export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [recoveryReady, setRecoveryReady] = useState<boolean | null>(null);
 
-  if (!api.ready) return <Loading label="Checking the reset link…" />;
+  useEffect(() => {
+    void passwordRecoveryReadyAction().then((ready) => setRecoveryReady(ready));
+  }, []);
+
+  if (!api.ready || recoveryReady === null) return <Loading label="Checking the reset link…" />;
+  if (!recoveryReady) {
+    return (
+      <main className="auth">
+        <section className="auth-card">
+          <p className="micro">Security Service Catalog</p>
+          <h1>Reset link required</h1>
+          <p className="lede">Open the reset link from your email, then choose a new password. A signed-in session is not enough.</p>
+        </section>
+      </main>
+    );
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();

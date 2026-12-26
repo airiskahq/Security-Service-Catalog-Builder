@@ -23,19 +23,27 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'authenticated') then
     create role authenticated nologin;
   end if;
+  if not exists (select 1 from pg_roles where rolname = 'service_role') then
+    create role service_role nologin;
+  end if;
 end $$;
 
 create schema if not exists auth;
 
-grant usage on schema auth to authenticated, anon;
+grant usage on schema auth to authenticated, anon, service_role;
+grant usage on schema public to authenticated, anon, service_role;
+create schema if not exists extensions;
+grant usage on schema extensions to service_role;
 
 create table if not exists auth.users (
   id uuid primary key,
   email text,
+  email_confirmed_at timestamptz default now(),
   raw_user_meta_data jsonb not null default '{}'::jsonb
 );
 
 alter table auth.users add column if not exists raw_user_meta_data jsonb not null default '{}'::jsonb;
+alter table auth.users add column if not exists email_confirmed_at timestamptz default now();
 
 create or replace function auth.uid()
 returns uuid
@@ -55,6 +63,9 @@ done
 
 echo "Re-applying 0022_wave2_security_hardening.sql"
 psql -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/0022_wave2_security_hardening.sql"
+
+echo "Re-applying 0023_wave3_auth_security_hardening.sql"
+psql -v ON_ERROR_STOP=1 -f "$ROOT/supabase/migrations/0023_wave3_auth_security_hardening.sql"
 
 psql -v ON_ERROR_STOP=1 <<'SQL'
 do $$
@@ -338,7 +349,24 @@ begin
   insert into auth.users (id, email) values (v_invited, 'sam@example.com');
   perform set_config('request.jwt.claim.sub', v_invited::text, true);
   execute 'set role authenticated';
-  perform public.ensure_practitioner_access();
+  begin
+    perform public.ensure_practitioner_access();
+  exception
+    when others then
+      if sqlerrm not like '%must invite%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+  if exists (
+    select 1 from public.tenant_members
+    where tenant_id = v_tenant and user_id = v_invited
+  ) then
+    raise exception 'email match joined a pending invite';
+  end if;
+  perform set_config('request.jwt.claim.sub', v_invited::text, true);
+  execute 'set role authenticated';
+  perform public.accept_invitation(v_invite->>'token');
   execute 'reset role';
   if not exists (
     select 1 from public.tenant_members
@@ -431,7 +459,7 @@ begin
   insert into public.rate_limits (action, bucket, created_at)
   values ('sign_in_ip', encode(extensions.digest(convert_to('stale', 'UTF8'), 'sha256'), 'hex'), now() - interval '3 hours');
 
-  execute 'set role anon';
+  execute 'set role service_role';
   for i in 1..5 loop
     perform public.enforce_rate_limit('sign_in_email', v_bucket);
   end loop;
@@ -449,13 +477,29 @@ begin
   end;
   begin
     perform public.enforce_rate_limit('invite_send', null);
-    raise exception 'anon sent an invite';
+    raise exception 'service role sent an invite without a bucket';
   exception
     when others then
-      if sqlerrm like '%anon sent an invite%' then
+      if sqlerrm like '%service role sent an invite without a bucket%' then
         raise;
       end if;
       if sqlerrm not like '%Authentication required%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+  execute 'set role anon';
+  begin
+    perform public.enforce_rate_limit('sign_in_email', v_bucket);
+    raise exception 'anon chose a rate-limit bucket';
+  exception
+    when insufficient_privilege then
+      null;
+    when others then
+      if sqlerrm like '%anon chose a rate-limit bucket%' then
+        raise;
+      end if;
+      if sqlerrm not like '%permission denied%' then
         raise;
       end if;
   end;
@@ -521,7 +565,7 @@ begin
   end if;
 end $$;
 
--- anon may execute only enforce_rate_limit. PUBLIC executes nothing. authenticated keeps the allowlist.
+-- anon executes nothing. PUBLIC executes nothing. authenticated keeps the allowlist.
 do $$
 declare
   r record;
@@ -564,7 +608,7 @@ declare
     'import_service_owners',
     'apply_owner_reconciliation',
     'reassign_owned_services',
-    'enforce_rate_limit'
+    'account_email_confirmed'
   ];
 begin
   for r in
@@ -577,12 +621,16 @@ begin
         where d.objid = p.oid and d.deptype = 'e'
       )
   loop
-    if r.proname = 'enforce_rate_limit' then
-      if not has_function_privilege('anon', r.oid, 'execute') then
-        raise exception 'anon lost execute on enforce_rate_limit';
-      end if;
-    elsif has_function_privilege('anon', r.oid, 'execute') then
+    if has_function_privilege('anon', r.oid, 'execute') then
       raise exception 'anon can execute %', r.proname;
+    end if;
+    if r.proname = 'enforce_rate_limit' then
+      if has_function_privilege('authenticated', r.oid, 'execute') then
+        raise exception 'authenticated can execute enforce_rate_limit';
+      end if;
+      if not has_function_privilege('service_role', r.oid, 'execute') then
+        raise exception 'service_role lost execute on enforce_rate_limit';
+      end if;
     end if;
     if has_function_privilege('public', r.oid, 'execute') then
       raise exception 'public can execute %', r.proname;
@@ -1064,6 +1112,109 @@ begin
   if v_member is null then
     raise exception 'platform owner membership disappeared';
   end if;
+end $$;
+
+-- Wave 3: token-only invites, confirmed mailboxes, and server-only rate limits.
+do $$
+declare
+  v_ops uuid := '66666666-6666-4666-8666-666666666666';
+  v_existing uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  v_unconfirmed uuid := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  v_tenant uuid;
+  v_invite jsonb;
+  v_token text;
+begin
+  select id into v_tenant from public.tenants where slug = 'starter-workspace';
+
+  insert into auth.users (id, email, email_confirmed_at)
+  values (v_existing, 'wave3-existing@example.com', now());
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  v_invite := public.add_tenant_member(v_tenant, 'wave3-existing@example.com', 'viewer');
+  execute 'reset role';
+  if v_invite->>'status' is distinct from 'invited' or (v_invite->>'token') is null then
+    raise exception 'existing account was added without a token invite: %', v_invite;
+  end if;
+  if exists (
+    select 1 from public.tenant_members where tenant_id = v_tenant and user_id = v_existing
+  ) then
+    raise exception 'existing account joined from email match alone';
+  end if;
+
+  v_token := v_invite->>'token';
+  perform set_config('request.jwt.claim.sub', v_existing::text, true);
+  execute 'set role authenticated';
+  begin
+    perform public.ensure_practitioner_access();
+  exception
+    when others then
+      if sqlerrm not like '%must invite%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+  if exists (
+    select 1 from public.tenant_members where tenant_id = v_tenant and user_id = v_existing
+  ) then
+    raise exception 'ensure_practitioner_access accepted a pending invite from email match';
+  end if;
+
+  insert into auth.users (id, email, email_confirmed_at)
+  values (v_unconfirmed, 'wave3-unconfirmed@example.com', null);
+  perform set_config('request.jwt.claim.sub', v_ops::text, true);
+  execute 'set role authenticated';
+  v_invite := public.add_tenant_member(v_tenant, 'wave3-unconfirmed@example.com', 'viewer');
+  execute 'reset role';
+  perform set_config('request.jwt.claim.sub', v_unconfirmed::text, true);
+  execute 'set role authenticated';
+  begin
+    perform public.accept_invitation(v_invite->>'token');
+    raise exception 'unconfirmed account accepted an invite';
+  exception
+    when others then
+      if sqlerrm like '%unconfirmed account accepted%' then
+        raise;
+      end if;
+      if sqlerrm not like '%Confirm your email%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  perform set_config('request.jwt.claim.sub', v_existing::text, true);
+  execute 'set role authenticated';
+  perform public.accept_invitation(v_token);
+  execute 'reset role';
+  if not exists (
+    select 1 from public.tenant_members
+    where tenant_id = v_tenant and user_id = v_existing and role = 'viewer'
+  ) then
+    raise exception 'token invite did not add the confirmed existing account';
+  end if;
+
+  execute 'set role anon';
+  begin
+    perform public.enforce_rate_limit('callback_ip', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+    raise exception 'anon executed the rate-limit function';
+  exception
+    when insufficient_privilege then
+      null;
+    when others then
+      if sqlerrm like '%anon executed the rate-limit function%' then
+        raise;
+      end if;
+      if sqlerrm not like '%permission denied%' then
+        raise;
+      end if;
+  end;
+  execute 'reset role';
+
+  execute 'set role service_role';
+  perform public.enforce_rate_limit(
+    'callback_ip',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  );
+  execute 'reset role';
 end $$;
 SQL
 

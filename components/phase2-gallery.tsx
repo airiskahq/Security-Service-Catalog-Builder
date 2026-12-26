@@ -203,6 +203,7 @@ function fixture(): CatalogApi {
     requestPasswordReset: asyncNoop,
     requestMagicLink: asyncNoop,
     updatePassword: asyncNoop,
+    changePassword: asyncNoop,
     saveProfile: asyncNoop,
     signOut: asyncNoop,
     switchTenant: () => undefined,

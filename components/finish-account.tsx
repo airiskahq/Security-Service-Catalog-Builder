@@ -83,6 +83,18 @@ export function FinishAccount({ token }: { token: string | null }) {
     touched.company ??
     (sessionDraft ? (api.session?.company || api.activeTenant?.name || "") : company);
 
+  if (!token && api.ready && api.session && profileIsIncomplete(api.session)) {
+    return (
+      <main className="auth">
+        <section className="auth-card">
+          <p className="micro">Security Service Catalog</p>
+          <h1>Invite link required</h1>
+          <p className="lede">Open the invite link from your email to join the workspace.</p>
+        </section>
+      </main>
+    );
+  }
+
   if (!ready && !sessionDraft) return <Loading label="Opening your invite…" />;
 
   return (
