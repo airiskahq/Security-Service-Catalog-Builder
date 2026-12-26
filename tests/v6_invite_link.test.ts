@@ -95,6 +95,7 @@ describe("invite link arrival", () => {
     expect(body.next).toBe(`/invite/${TOKEN}`);
     const html = authCallbackBootstrapHtml();
     expect(html).toContain("access_token");
+    expect(html).toContain("/auth/confirm");
     expect(html).toContain('fetch("/auth/callback"');
     expect(html).not.toContain("http-equiv=\"refresh\"");
     const route = readFileSync("app/auth/callback/route.ts", "utf8");

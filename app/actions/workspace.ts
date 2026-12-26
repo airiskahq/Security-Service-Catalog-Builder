@@ -11,7 +11,8 @@ import { auditFromRow, persistUserProfile } from "@/lib/data/remote";
 import type { AuditEntry, Role } from "@/lib/catalog/types";
 import { createAuthedClient, loadOwnMemberships } from "@/lib/server/guard";
 import { fail, ok, type ActionResult } from "@/lib/server/result";
-import { clientAddress, enforceRateLimits } from "@/lib/security/rate-limit";
+import { clientAddress, enforceRateLimits, serverRateLimitCaller } from "@/lib/security/rate-limit";
+import { restoreReactivatedSessions, revokeDeactivatedSessions } from "@/lib/auth/session-revoke";
 
 export async function cancelInviteAction(inviteId: string): Promise<ActionResult<null>> {
   try {
@@ -387,6 +388,8 @@ export async function setAccountActiveAction(
     const { supabase } = await createAuthedClient();
     const { data, error } = await supabase.rpc("set_account_active", { p_user: userId, p_active: active });
     if (error) throw new Error(error.message);
+    if (active) await restoreReactivatedSessions(userId);
+    else await revokeDeactivatedSessions(userId);
     const record = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
     return ok({
       services: typeof record.services === "number" ? record.services : 0,
@@ -463,7 +466,7 @@ export async function acceptInviteAction(token: string): Promise<ActionResult<{ 
   try {
     if (!/^[a-f0-9]{32,128}$/i.test(token)) throw new Error("That invite link is not valid.");
     const { supabase } = await createAuthedClient();
-    await enforceRateLimits(supabase, [{ action: "invite_accept_ip", material: clientAddress(await headers()) }]);
+    await enforceRateLimits(serverRateLimitCaller(), [{ action: "invite_accept_ip", material: clientAddress(await headers()) }]);
     const accepted = await supabase.rpc("accept_invitation", { p_token: token });
     if (accepted.error) throw new Error(accepted.error.message);
     if (typeof accepted.data !== "string") throw new Error("The invite could not be accepted.");
@@ -483,8 +486,8 @@ export async function completeInvitedAccountAction(input: {
     const passwordError = validatePassword(input.password);
     if (passwordError) throw new Error(passwordError);
     const { supabase, user } = await createAuthedClient();
-    await enforceRateLimits(supabase, [
-      { action: "finish_account", material: null },
+    await enforceRateLimits(serverRateLimitCaller(), [
+      { action: "finish_account", material: user.id },
       { action: "finish_account_ip", material: clientAddress(await headers()) },
     ]);
     const ensured = await supabase.rpc("ensure_practitioner_access");
@@ -523,7 +526,7 @@ export async function finishInviteAction(input: {
     const passwordError = validatePassword(input.password);
     if (passwordError) throw new Error(passwordError);
     const { supabase, user } = await createAuthedClient();
-    await enforceRateLimits(supabase, [{ action: "finish_account_ip", material: clientAddress(await headers()) }]);
+    await enforceRateLimits(serverRateLimitCaller(), [{ action: "finish_account_ip", material: clientAddress(await headers()) }]);
     const preview = await supabase.rpc("preview_invitation", { p_token: input.token });
     if (preview.error) throw new Error(preview.error.message);
     const row = Array.isArray(preview.data) ? preview.data[0] : preview.data;

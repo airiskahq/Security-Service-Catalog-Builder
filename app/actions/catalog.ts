@@ -548,12 +548,52 @@ export async function saveProfileAction(input: AccountProfileInput): Promise<Act
   }
 }
 
+export async function passwordRecoveryReadyAction(): Promise<boolean> {
+  try {
+    const { cookies } = await import("next/headers");
+    const { PASSWORD_RECOVERY_COOKIE } = await import("@/lib/auth/session-bind");
+    const store = await cookies();
+    if (store.get(PASSWORD_RECOVERY_COOKIE)?.value !== "1") return false;
+    const { supabase } = await createAuthedClient();
+    const { data } = await supabase.auth.getUser();
+    return Boolean(data.user);
+  } catch {
+    return false;
+  }
+}
+
 export async function updatePasswordAction(password: string): Promise<ActionResult<null>> {
   try {
     const passwordError = validatePassword(password);
     if (passwordError) throw new Error(passwordError);
+    if (!(await passwordRecoveryReadyAction())) {
+      throw new Error("Open the reset link from your email, then choose a new password.");
+    }
     const { supabase } = await createAuthedClient();
     const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw new Error(friendlyAuthError(error.message));
+    const { cookies } = await import("next/headers");
+    const { PASSWORD_RECOVERY_COOKIE } = await import("@/lib/auth/session-bind");
+    const store = await cookies();
+    store.set(PASSWORD_RECOVERY_COOKIE, "", { path: "/", maxAge: 0 });
+    return ok(null);
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function changePasswordAction(currentPassword: string, nextPassword: string): Promise<ActionResult<null>> {
+  try {
+    const currentError = validatePassword(currentPassword);
+    if (currentError) throw new Error("Enter your current password.");
+    const passwordError = validatePassword(nextPassword);
+    if (passwordError) throw new Error(passwordError);
+    const { supabase, user } = await createAuthedClient();
+    const email = user.email;
+    if (!email) throw new Error("Enter your current password.");
+    const reauth = await supabase.auth.signInWithPassword({ email, password: currentPassword });
+    if (reauth.error) throw new Error("The current password does not match.");
+    const { error } = await supabase.auth.updateUser({ password: nextPassword });
     if (error) throw new Error(friendlyAuthError(error.message));
     return ok(null);
   } catch (error) {
