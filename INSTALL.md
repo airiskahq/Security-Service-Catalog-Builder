@@ -11,7 +11,7 @@ These steps change a database or a host only when you apply them there.
 - A Supabase project you control
 - Optional: the [Supabase CLI](https://supabase.com/docs/guides/cli) and Docker, for a database that runs on this machine
 
-The app uses the public API key. Do not commit a service-role key, and do not put one in `.env.local` or in a `NEXT_PUBLIC_` variable.
+The browser uses the public API key. Production also needs the server-only `SUPABASE_SERVICE_ROLE_KEY` for Auth rate limits and session revocation. Do not commit that key, and never put it in a `NEXT_PUBLIC_` variable.
 
 ## 1. Get the code
 
@@ -28,7 +28,7 @@ In the Supabase dashboard, create a project and wait until the database is ready
 
 ## 3. Run the migrations
 
-Apply every file in `supabase/migrations` in filename order. The set in this repository runs from `0001_v1_catalog_core.sql` through `0022_wave2_security_hardening.sql`. None of them drop tables or columns that already hold data.
+Apply every file in `supabase/migrations` in filename order. The set in this repository runs from `0001_v1_catalog_core.sql` through `0023_wave3_auth_security_hardening.sql`. None of them drop tables or columns that already hold data.
 
 In **SQL Editor → New query**, paste and run each file in that order.
 
@@ -49,7 +49,8 @@ Skip `supabase/seed.sql`. It inserts fictional workspaces that have no members. 
 
 - Leave Email enabled.
 - Set the minimum password length to 8, matching the app.
-- For a private trial, Confirm email can be off. Turn it on before anyone else uses the project.
+- Turn **Confirm email** on before anyone else uses the project. Invites are accepted only from the invite link, and only after the mailbox is confirmed.
+- Keep Supabase Auth rate limits enabled. The app also limits sign-in, magic-link, sign-up, password-reset, and callback attempts on its own routes. A caller who uses the public anon key against Auth directly skips the app limiter and is bound only by the project Auth limits.
 
 **Authentication → URL Configuration**
 
@@ -72,9 +73,10 @@ Put the project URL and the public API key in `.env.local`:
 ```
 NEXT_PUBLIC_SUPABASE_URL=<your-supabase-url>
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
+SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 ```
 
-Do not add a service-role key. Then:
+Keep the service-role key on the server only. Then:
 
 ```bash
 npm run dev
@@ -82,7 +84,7 @@ npm run dev
 
 Open `http://localhost:3000`. Choose **Create account**. The form asks for a first name, last name, email, and password. The first account on an empty project becomes Admin of one workspace, named from the first name. Rename it later in **Workspace settings**.
 
-With email confirmation on, use the link in the message. With it off, the account opens the catalog. Invite the next person from Workspace settings.
+With email confirmation on, use the link in the message. Invite the next person from Workspace settings. They join only after they open the invite link.
 
 ## 6. Deploy
 
@@ -91,6 +93,8 @@ On Vercel, import this Git repository. Before the first deploy, set the same two
 ```
 NEXT_PUBLIC_SUPABASE_URL=<your-supabase-url>
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
+NEXT_PUBLIC_SITE_URL=https://<your-production-origin>
+SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 ```
 
 Framework preset: Next.js. Build command: `npm run build`. Install command: `npm ci` or `npm install`.

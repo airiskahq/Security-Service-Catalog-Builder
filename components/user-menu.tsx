@@ -8,6 +8,7 @@ import { roleLabel } from "@/lib/catalog/access";
 import { placeAnchoredPanel } from "@/lib/catalog/popup-placement";
 import { useCatalog } from "@/components/catalog-provider";
 import { ProfileForm } from "@/components/profile-form";
+import { PasswordField } from "@/components/password-field";
 import { useDismiss } from "@/components/widgets";
 
 export function UserMenu() {
@@ -15,6 +16,10 @@ export function UserMenu() {
   const session = api.session;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<{ firstName: string; lastName: string } | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
   const [panelStyle, setPanelStyle] = useState<CSSProperties>({});
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -141,6 +146,55 @@ export function UserMenu() {
                   }}
                 />
               </div>
+              <form
+                className="stack"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setPasswordError(null);
+                  setPasswordNotice(null);
+                  void api
+                    .changePassword(currentPassword, nextPassword)
+                    .then(() => {
+                      setCurrentPassword("");
+                      setNextPassword("");
+                      setPasswordNotice("Password updated.");
+                    })
+                    .catch((error: unknown) => {
+                      setPasswordError(error instanceof Error ? error.message : "Could not update the password.");
+                    });
+                }}
+              >
+                <p className="micro">Change password</p>
+                <PasswordField
+                  id="account-current-password"
+                  label="Current password"
+                  autoComplete="current-password"
+                  required
+                  value={currentPassword}
+                  onChange={setCurrentPassword}
+                />
+                <PasswordField
+                  id="account-new-password"
+                  label="New password"
+                  autoComplete="new-password"
+                  required
+                  value={nextPassword}
+                  onChange={setNextPassword}
+                />
+                {passwordError ? (
+                  <p className="field-error" role="alert">
+                    {passwordError}
+                  </p>
+                ) : null}
+                {passwordNotice ? (
+                  <p className="hint" role="status">
+                    {passwordNotice}
+                  </p>
+                ) : null}
+                <button type="submit" className="btn btn-secondary">
+                  Update password
+                </button>
+              </form>
             </div>,
             document.body,
           )

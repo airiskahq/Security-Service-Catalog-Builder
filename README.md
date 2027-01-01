@@ -41,6 +41,8 @@ Copy `.env.example` to `.env.local` and set both names before `npm run dev` or a
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL for this deployment. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The public API key for that project. |
+| `NEXT_PUBLIC_SITE_URL` | The public origin used for auth email and callback redirects. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for Auth rate limits and session revocation. Never expose it to the browser. |
 
 ## Deploy
 

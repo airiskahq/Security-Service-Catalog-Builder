@@ -195,6 +195,9 @@ export function DemoCatalogProvider({ children }: { children: ReactNode }) {
       updatePassword: async () => {
         throw new Error("Leave the demo to change a password.");
       },
+      changePassword: async () => {
+        throw new Error("Leave the demo to change a password.");
+      },
       saveProfile: (input) =>
         guardSave("Profile saved", async () => {
           const profile = normalizeAccountProfile(input);

@@ -47,6 +47,7 @@ const FRIENDLY_FINISH_INVITE = [
   /^the invite could not be accepted\.?$/i,
   /^authentication required\.?$/i,
   /^this account is deactivated\.?$/i,
+  /^confirm your email before accepting this invite\.?$/i,
 ];
 
 /**

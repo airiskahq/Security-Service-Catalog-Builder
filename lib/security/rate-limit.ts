@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { RATE_LIMIT_MESSAGE } from "@/lib/security/copy";
+import { createServiceRoleClient } from "@/lib/supabase/service";
 
 export { RATE_LIMIT_MESSAGE };
 
@@ -16,16 +17,14 @@ export function hashRateKey(value: string): string {
 }
 
 /**
- * Prefer the platform client IP. x-real-ip is set by Vercel and is not taken
- * from a caller-supplied X-Forwarded-For list. Local dev often has neither.
+ * Prefer the platform client IP. Vercel overwrites x-vercel-forwarded-for and
+ * x-real-ip. Caller-supplied x-forwarded-for is ignored.
  */
 export function clientAddress(headerStore: { get(name: string): string | null }): string {
-  const real = firstAddress(headerStore.get("x-real-ip"));
-  if (real) return real;
   const vercel = lastAddress(headerStore.get("x-vercel-forwarded-for"));
   if (vercel) return vercel;
-  const forwarded = firstAddress(headerStore.get("x-forwarded-for"));
-  if (forwarded) return forwarded;
+  const real = firstAddress(headerStore.get("x-real-ip"));
+  if (real) return real;
   return "unknown";
 }
 
@@ -37,10 +36,20 @@ export function isRateLimitedMessage(message: string): boolean {
   return /rate_limited/i.test(message);
 }
 
+export function serverRateLimitCaller(): RateLimitCaller | null {
+  return createServiceRoleClient();
+}
+
 export async function enforceRateLimits(
-  supabase: RateLimitCaller,
+  supabase: RateLimitCaller | null,
   checks: Array<{ action: string; material: string | null }>,
 ): Promise<void> {
+  if (!supabase) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("That request could not be checked. Try again in a moment.");
+    }
+    return;
+  }
   for (const check of checks) {
     const outcome = await consumeRateLimit(supabase, check.action, check.material);
     if (outcome === "limited") throw new Error("rate_limited");

@@ -161,6 +161,7 @@ describe("auth attempt limits", () => {
     });
     expect(clientAddress(headers)).toBe("198.51.100.10");
     expect(clientAddress(new Headers({ "x-vercel-forwarded-for": "203.0.113.9, 198.51.100.4" }))).toBe("198.51.100.4");
+    expect(clientAddress(new Headers({ "x-forwarded-for": "203.0.113.9, 198.51.100.2" }))).toBe("unknown");
   });
 });
 

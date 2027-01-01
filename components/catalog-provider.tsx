@@ -34,6 +34,7 @@ import {
   saveCatalogColumnsAction,
   saveExportProfilesAction,
   saveProfileAction,
+  changePasswordAction,
   updatePasswordAction,
   saveFieldAction,
   saveFieldsAction,
@@ -143,6 +144,7 @@ export type CatalogApi = {
   requestPasswordReset: (email: string) => Promise<void>;
   requestMagicLink: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
+  changePassword: (currentPassword: string, nextPassword: string) => Promise<void>;
   saveProfile: (input: AccountProfileInput) => Promise<void>;
   signOut: () => Promise<void>;
   switchTenant: (tenantId: string) => void;
@@ -454,6 +456,12 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
           const { data } = await supabase.auth.getUser();
           if (!data.user) throw new Error("Open the reset link from your email, then choose a new password.");
           await unwrap(updatePasswordAction(password));
+        }),
+      changePassword: (currentPassword, nextPassword) =>
+        guard(async () => {
+          const passwordError = validatePassword(nextPassword);
+          if (passwordError) throw new Error(passwordError);
+          await unwrap(changePasswordAction(currentPassword, nextPassword));
         }),
       signOut: () =>
         guard(async () => {

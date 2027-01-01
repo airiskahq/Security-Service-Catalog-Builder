@@ -4,9 +4,22 @@ import { normalizeEmail, validateEmail, validatePassword } from "@/lib/auth/cred
 import { interpretMagicLinkError, magicLinkRedirectTo, MAGIC_LINK_NOTICE } from "@/lib/auth/magic-link";
 import { friendlyAuthError, signInAuthError } from "@/lib/auth/messages";
 import { normalizeSignupProfile, signupUserMetadata } from "@/lib/auth/profile";
+import {
+  appendBindQuery,
+  AUTH_BIND_COOKIE,
+  AUTH_BIND_MAX_AGE,
+  cookieSecure,
+  createAuthBindNonce,
+} from "@/lib/auth/session-bind";
 import { originFromRequestHeaders, publicSiteOrigin } from "@/lib/auth/site-origin";
 import { RATE_LIMIT_MESSAGE } from "@/lib/security/copy";
-import { clientAddress, enforceRateLimits, isRateLimitedMessage, type RateLimitCaller } from "@/lib/security/rate-limit";
+import {
+  clientAddress,
+  enforceRateLimits,
+  isRateLimitedMessage,
+  serverRateLimitCaller,
+  type RateLimitCaller,
+} from "@/lib/security/rate-limit";
 import { supabaseConfig } from "@/lib/supabase/env";
 
 export type AuthAttemptKind = "sign_in" | "magic_link" | "sign_up" | "password_reset";
@@ -78,8 +91,9 @@ export async function runAuthAttempt(
   const supabase = client ?? createEphemeralClient();
   if (!supabase) return json({ error: "Supabase is not configured." }, 503);
 
+  const limiter = client ?? serverRateLimitCaller();
   try {
-    await enforceRateLimits(supabase, [
+    await enforceRateLimits(limiter, [
       { action: `${kind}_ip`, material: clientAddress(request.headers) },
       { action: `${kind}_email`, material: normalized },
     ]);
@@ -95,25 +109,32 @@ export async function runAuthAttempt(
   } catch {
     return json({ error: "That request could not be checked. Try again in a moment." }, 503);
   }
+  const bindNonce = kind === "sign_in" ? null : createAuthBindNonce();
   if (kind === "magic_link") {
     const { error } = await supabase.auth.signInWithOtp({
       email: normalized,
-      options: { shouldCreateUser: false, emailRedirectTo: magicLinkRedirectTo(origin) },
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: appendBindQuery(magicLinkRedirectTo(origin), bindNonce ?? createAuthBindNonce()),
+      },
     });
     const outcome = interpretMagicLinkError(error?.message ?? null);
     if (outcome === "rate") return json({ error: RATE_LIMIT_MESSAGE }, 429);
     if (outcome === "failed") return json({ error: "The sign-in link could not be sent. Try again in a moment." }, 502);
-    return json({ notice: MAGIC_LINK_NOTICE }, 200);
+    return json({ notice: MAGIC_LINK_NOTICE }, 200, bindNonce);
   }
 
   if (kind === "password_reset") {
     const { error } = await supabase.auth.resetPasswordForEmail(normalized, {
-      redirectTo: `${origin}/auth/callback?next=${encodeURIComponent("/auth/reset")}`,
+      redirectTo: appendBindQuery(
+        `${origin}/auth/callback?next=${encodeURIComponent("/auth/reset")}`,
+        bindNonce ?? createAuthBindNonce(),
+      ),
     });
     if (error && /rate limit|too many|only request this after|security purposes/i.test(error.message)) {
       return json({ error: RATE_LIMIT_MESSAGE }, 429);
     }
-    return json({ notice: "If an account exists for that email, a reset link is on its way." }, 200);
+    return json({ notice: "If an account exists for that email, a reset link is on its way." }, 200, bindNonce);
   }
 
   if (kind === "sign_up") {
@@ -122,7 +143,7 @@ export async function runAuthAttempt(
       email: normalized,
       password: String(body.password),
       options: {
-        emailRedirectTo: `${origin}/auth/callback?next=/catalog`,
+        emailRedirectTo: appendBindQuery(`${origin}/auth/callback?next=/catalog`, bindNonce ?? createAuthBindNonce()),
         data: signupUserMetadata(profile),
       },
     });
@@ -131,7 +152,7 @@ export async function runAuthAttempt(
       return json({ error: friendlyAuthError(error.message) }, 400);
     }
     if (!data.session) {
-      return json({ notice: "Check your email to confirm the account, then sign in." }, 200);
+      return json({ notice: "Check your email to confirm the account, then sign in." }, 200, bindNonce);
     }
     return json(
       {
@@ -140,6 +161,7 @@ export async function runAuthAttempt(
         refreshToken: data.session.refresh_token,
       },
       200,
+      bindNonce,
     );
   }
 
@@ -246,10 +268,24 @@ async function readCappedText(request: Request, maxBytes: number): Promise<strin
   return new TextDecoder().decode(bytes);
 }
 
-function json(body: { error?: string; notice?: string | null; accessToken?: string; refreshToken?: string }, status: number): Response {
-  return NextResponse.json(body, {
+function json(
+  body: { error?: string; notice?: string | null; accessToken?: string; refreshToken?: string },
+  status: number,
+  bindNonce?: string | null,
+): Response {
+  const response = NextResponse.json(body, {
     status,
     headers: { "cache-control": "private, no-store" },
   });
+  if (bindNonce) {
+    response.cookies.set(AUTH_BIND_COOKIE, bindNonce, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: cookieSecure(),
+      path: "/",
+      maxAge: AUTH_BIND_MAX_AGE,
+    });
+  }
+  return response;
 }
 

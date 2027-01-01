@@ -43,30 +43,10 @@ export function LoginPanel() {
       queryError: search.get("error"),
     });
     if (!payload.accessToken || !payload.refreshToken) return;
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (cancelled) return;
-      setOpeningLink(true);
-    });
-    void fetch("/auth/callback", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify(payload),
-    })
-      .then((response) => response.json())
-      .then((data: { path?: unknown }) => {
-        const path = typeof data.path === "string" ? data.path : "";
-        window.location.replace(path.startsWith("/") && !path.startsWith("//") ? path : "/login?error=auth");
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setOpeningLink(false);
-        setLocalError("That link expired or could not be verified. Request a new one.");
-      });
-    return () => {
-      cancelled = true;
-    };
+    void Promise.resolve().then(() => setOpeningLink(true));
+    const next = search.get("next");
+    const callback = `/auth/callback${next ? `?next=${encodeURIComponent(next)}` : ""}${hash}`;
+    window.location.replace(callback);
   }, [search]);
 
   useEffect(() => {

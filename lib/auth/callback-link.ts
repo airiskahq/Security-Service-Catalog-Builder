@@ -79,8 +79,19 @@ export function authCallbackBootstrapHtml(nonce?: string | null): string {
         accessToken: hash.get("access_token"),
         refreshToken: hash.get("refresh_token"),
         type: hash.get("type"),
+        bind: query.get("bind"),
         error: hash.get("error") || hash.get("error_code") || query.get("error") || query.get("error_code")
       };
+      try {
+        sessionStorage.setItem("sscb_pending_session", JSON.stringify(payload));
+      } catch (err) {}
+      if (!payload.bind) {
+        var confirm = "/auth/confirm";
+        var next = query.get("next");
+        if (next) confirm += "?next=" + encodeURIComponent(next);
+        window.location.replace(confirm);
+        return;
+      }
       fetch("/auth/callback", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -89,6 +100,13 @@ export function authCallbackBootstrapHtml(nonce?: string | null): string {
       }).then(function (response) {
         return response.json();
       }).then(function (data) {
+        if (data && data.confirm) {
+          var confirm = "/auth/confirm";
+          var next = query.get("next");
+          if (next) confirm += "?next=" + encodeURIComponent(next);
+          window.location.replace(confirm);
+          return;
+        }
         var path = data && typeof data.path === "string" ? data.path : "";
         if (path.charAt(0) === "/" && path.charAt(1) !== "/") window.location.replace(path);
         else window.location.replace("/login?error=auth");

@@ -42,6 +42,7 @@ describe("auth credentials and redirects", () => {
     expect(isPublicPath("/login")).toBe(true);
     expect(isPublicPath("/auth/callback")).toBe(true);
     expect(isPublicPath("/auth/reset")).toBe(true);
+    expect(isPublicPath("/auth/confirm")).toBe(true);
     expect(isPublicPath("/api/auth/sign-in")).toBe(true);
     expect(isPublicPath("/api/auth/sign-up")).toBe(true);
     expect(isPublicPath("/api/auth/magic-link")).toBe(true);
